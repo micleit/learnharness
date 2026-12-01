@@ -5,6 +5,7 @@ import { FileSymlinkIcon, XIcon } from "lucide-react";
 import { directoryReferencePath, quoteFilePath } from "@/src/core";
 import { appendToPrimaryInput } from "@/components/dictation";
 import { INSERT_FILE_PATHS_EVENT } from "@/components/path-input";
+import { uploadAttachmentFiles } from "@/lib/upload-files";
 
 export const BROWSER_NOTICE = "Local file paths can only be attached in the desktop app. You can paste a full path instead.";
 
@@ -62,19 +63,38 @@ export function FilePathDropZone({ children, className, onContentRoot }: {
 				if (depth.current === 0) setDragging(false);
 			}}
 			onDragEnd={clearDrag}
-			onDrop={(event) => {
+			onDrop={async (event) => {
 				if (!hasFiles(event)) return;
 				event.preventDefault();
 				event.stopPropagation();
 				clearDrag();
+				const droppedFiles = Array.from(event.dataTransfer.files);
 				const resolve = window.lh?.getPathForFile;
-				if (!resolve) { setNotice(BROWSER_NOTICE); return; }
+				if (!resolve) {
+					if (droppedFiles.length === 0) {
+						setNotice("No files were dropped.");
+						return;
+					}
+					const focused = document.activeElement?.closest<HTMLElement>("[data-file-path-input]");
+					const targetEditor = focused && event.currentTarget.contains(focused) ? focused : null;
+					setNotice("Uploading files...");
+					const { paths, error } = await uploadAttachmentFiles(droppedFiles);
+					if (error) { setNotice(error); return; }
+					if (targetEditor?.isConnected) {
+						targetEditor.dispatchEvent(new CustomEvent(INSERT_FILE_PATHS_EVENT, { detail: paths }));
+					} else if (!appendToPrimaryInput(paths.map(quoteFilePath).join(" "))) {
+						setNotice("Open a chat to attach uploaded files.");
+						return;
+					}
+					setNotice("");
+					return;
+				}
 				// Inspect only the dropped item's type, never traverse its entries.
 				// Positively known directories get a durable trailing separator.
 				const entries = Array.from(event.dataTransfer.items).filter((item) => item.kind === "file");
 				const paths: string[] = [];
 				let skipped = 0;
-				for (const [index, file] of Array.from(event.dataTransfer.files).entries()) {
+				for (const [index, file] of droppedFiles.entries()) {
 					try {
 						let directory = false;
 						try { directory = entries[index]?.webkitGetAsEntry?.()?.isDirectory === true; }
@@ -104,7 +124,7 @@ export function FilePathDropZone({ children, className, onContentRoot }: {
 				<div data-testid="file-path-drop-indicator" className="pointer-events-none absolute inset-2 z-50 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-background/85 p-6 text-center backdrop-blur-sm">
 					<div className="flex max-w-md flex-col items-center gap-3">
 						<FileSymlinkIcon className="size-8 text-primary" aria-hidden />
-						<span className="font-ui text-sm">{window.lh?.getPathForFile ? "Drop to attach file paths" : BROWSER_NOTICE}</span>
+						<span className="font-ui text-sm">{window.lh?.getPathForFile ? "Drop to attach file paths" : "Drop to upload files"}</span>
 					</div>
 				</div>
 			)}

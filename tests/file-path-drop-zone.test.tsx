@@ -153,24 +153,35 @@ test("unfocused drop uses the dictation target registry, not the last focused ed
 	f.assertPathOnly();
 });
 
-test("browser drop prevents navigation, explains desktop-only local paths and never infers File.name", async () => {
+test("browser drop prevents navigation, uploads files via /api/uploads and inserts returned paths", async () => {
 	const f = await fixture({ desktop: false });
-	const transfer = f.transfer([f.file("/not/a/backing/path.pdf")]);
-	const enter = await f.event("dragenter", transfer);
-	assert.equal(enter.defaultPrevented, true);
-	assert.match(f.doc.querySelector('[data-testid="file-path-drop-indicator"]')!.textContent!, /desktop app/);
-	const over = await f.event("dragover", transfer);
-	assert.equal(over.defaultPrevented, true);
-	assert.equal(transfer.dropEffect, "copy");
-	const drop = await f.event("drop", transfer);
-	assert.equal(drop.defaultPrevented, true);
-	assert.match(f.status, /Local file paths can only be attached in the desktop app/);
-	assert.match(f.status, /paste a full path instead/);
-	assert.equal(f.doc.querySelector('[data-testid="file-path-drop-indicator"]'), null);
-	assert.equal(f.value, "readthis");
-	assert.deepEqual(f.appends, []);
-	assert.deepEqual(f.resolved, []);
-	f.assertPathOnly();
+	const origFetch = globalThis.fetch;
+	let uploadedTo = "";
+	globalThis.fetch = (async (input: RequestInfo | URL) => {
+		uploadedTo = String(input);
+		return new Response(JSON.stringify({ paths: ["/var/lib/learnharness/data/uploads/123/notes.pdf"] }), {
+			status: 200,
+			headers: { "Content-Type": "application/json" },
+		});
+	}) as typeof fetch;
+	try {
+		const transfer = f.transfer([f.file("/not/a/backing/path.pdf")]);
+		const enter = await f.event("dragenter", transfer);
+		assert.equal(enter.defaultPrevented, true);
+		assert.match(f.doc.querySelector('[data-testid="file-path-drop-indicator"]')!.textContent!, /Drop to upload files/);
+		const over = await f.event("dragover", transfer);
+		assert.equal(over.defaultPrevented, true);
+		assert.equal(transfer.dropEffect, "copy");
+		const drop = await f.event("drop", transfer);
+		assert.equal(drop.defaultPrevented, true);
+		await new Promise((r) => setTimeout(r, 0));
+		assert.equal(uploadedTo, "/api/uploads");
+		assert.equal(f.doc.querySelector('[data-testid="file-path-drop-indicator"]'), null);
+		assert.deepEqual(f.appends, ["`/var/lib/learnharness/data/uploads/123/notes.pdf`"]);
+		assert.deepEqual(f.resolved, []);
+	} finally {
+		globalThis.fetch = origFetch;
+	}
 });
 
 test("mixed files and directories retain one original path each in drop order; invalid paths are skipped", async () => {
