@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { ModelCatalogResponse } from "@/src/core";
+import type { ModelCatalogRefreshResponse, ModelCatalogResponse } from "@/src/core";
 import { onSettingsSaved } from "@/components/settings-signal";
 
 // Shared stale-while-revalidate catalog. Metadata refreshes retain the last
@@ -31,6 +31,26 @@ function fetchCatalog(revalidate = false): void {
 		.finally(() => { if (generation === catalogGeneration) catalogInflight = undefined; });
 }
 
+/** Explicit settings action, separate from ordinary reads/rereads. */
+export async function refreshRemoteModelCatalog() {
+	const generation = catalogGeneration;
+	const response = await fetch("/api/models", { method: "POST" });
+	if (!response.ok) throw new Error("Model catalog refresh failed");
+	const { outcome, catalog } = await response.json() as ModelCatalogRefreshResponse;
+	if (generation === catalogGeneration) {
+		catalogGeneration++;
+		catalogInflight = undefined;
+		catalogCache = catalog;
+		catalogError = false;
+		publishCatalog();
+	} else {
+		// A settings/connection change superseded this response. Re-read the
+		// local catalog instead of reviving a stale selection or connection.
+		fetchCatalog(true);
+	}
+	return outcome;
+}
+
 export function useModelCatalog(): { catalog: ModelCatalogResponse | undefined; failed: boolean; refresh: () => void } {
 	const [snapshot, setSnapshot] = useState(() => ({ catalog: catalogCache, failed: catalogError }));
 	useEffect(() => {
@@ -39,7 +59,7 @@ export function useModelCatalog(): { catalog: ModelCatalogResponse | undefined; 
 		catalogReaders.add(read);
 		if (first) {
 			stopCatalogSignals = onSettingsSaved((section) => {
-				if (section === "keys") {
+				if (section === "keys" || section === "claudeCode") {
 					catalogGeneration++; catalogInflight = undefined; catalogCache = undefined;
 					fetchCatalog();
 				} else if (section === "models") fetchCatalog(true);

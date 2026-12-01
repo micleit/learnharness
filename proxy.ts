@@ -1,10 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { desktopAPIAuthorized } from "./src/server/desktop-access.ts";
+import { apiRequestRefusal } from "./src/server/desktop-access.ts";
 import { isAuthEnabled, SESSION_COOKIE_NAME, verifySessionToken } from "./src/server/auth.ts";
 
 /**
  * Global application middleware:
- * 1. Checks desktop API secret header when running in Electron desktop mode.
+ * 1. Protects API methods via apiRequestRefusal (including SSE and spending/settings routes).
+ *    The streamed document route enforces the policy inside its handler.
  * 2. When LH_PASSWORD or LH_PASSWORD_FILE is configured, enforces session cookie
  *    authentication for pages and APIs, redirecting unauthenticated page requests
  *    to /login and returning 401 for API requests.
@@ -12,10 +13,10 @@ import { isAuthEnabled, SESSION_COOKIE_NAME, verifySessionToken } from "./src/se
 export function proxy(request: NextRequest) {
 	const { pathname, search } = request.nextUrl;
 
-	// In desktop Electron mode, enforce desktop API capability on /api/*
-	if (pathname.startsWith("/api/") && !desktopAPIAuthorized(request.headers)) {
+	const refusal = apiRequestRefusal(request);
+	if (refusal) {
 		return NextResponse.json(
-			{ error: "Desktop API access requires the trusted LearnHarness window." },
+			{ error: refusal },
 			{ status: 403, headers: { "Cache-Control": "no-store" } },
 		);
 	}
@@ -61,7 +62,8 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
+	// Keep pages + /api covered; exempt only static assets and the exact streamed document endpoint.
 	matcher: [
-		"/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|ttf|woff|woff2|worklet\\.js)$).*)",
+		"/((?!_next/static|_next/image|favicon.ico|api/plugins/[^/]+/documents/markdown/?$|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|ttf|woff|woff2|worklet\\.js)$).*)",
 	],
 };
